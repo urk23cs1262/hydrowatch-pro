@@ -1,0 +1,63 @@
+name: Local CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-deploy:
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Start Minikube
+        run: |
+          minikube status || minikube start --driver=docker
+
+      - name: Set Docker Environment to Minikube
+        # This step connects your local docker client to the minikube docker daemon
+        # so images built here are available directly inside minikube without pushing to a registry.
+        run: |
+          eval $(minikube docker-env)
+
+      - name: Build Backend Image
+        run: |
+          eval $(minikube docker-env)
+          docker build -t hydrowatch-backend:latest -f docker/Dockerfile.backend .
+
+      - name: Build Frontend Image
+        run: |
+          eval $(minikube docker-env)
+          docker build -t hydrowatch-frontend:latest -f docker/Dockerfile.frontend .
+
+      - name: Build ML Image
+        run: |
+          eval $(minikube docker-env)
+          docker build -t hydrowatch-ml:latest -f docker/Dockerfile.ml . || echo "ML image build failed but continuing..."
+
+      - name: Apply Kubernetes Configurations
+        run: |
+          kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/deployment.yaml
+
+      - name: Restart Deployments (to pull new local images)
+        run: |
+          kubectl rollout restart deployment hydrowatch-backend -n hydrowatch
+          kubectl rollout restart deployment hydrowatch-frontend -n hydrowatch
+
+      - name: Wait for Pods to be Ready
+        run: |
+          kubectl wait --for=condition=ready pod -l app=hydrowatch-backend -n hydrowatch --timeout=120s
+          kubectl wait --for=condition=ready pod -l app=hydrowatch-frontend -n hydrowatch --timeout=120s
+
+      - name: Output Service Info
+        run: |
+          echo "Pipeline successful!"
+          echo "To access the frontend, run: minikube service hydrowatch-frontend -n hydrowatch --url"
+          echo "Or start minikube tunnel in a separate terminal: minikube tunnel"
